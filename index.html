@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>音乐的奉献 · 3D 全景</title>
+<style>
+:root{--bg:#07060a;--ink:#efe9dc;--muted:#857f90;--gold:#d4a948;--line:rgba(239,233,220,.12)}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:Georgia,'Songti SC','Noto Serif SC',serif;overflow:hidden;height:100vh}
+#scene{position:fixed;inset:0}
+#ui{position:fixed;inset:0;pointer-events:none;display:flex;flex-direction:column}
+header{padding:18px 22px;pointer-events:auto}
+.eyebrow{font-family:ui-monospace,monospace;font-size:10px;letter-spacing:.28em;color:var(--gold);text-transform:uppercase}
+h1{font-size:20px;font-weight:500;margin-top:4px}
+h1 em{font-style:italic;color:var(--muted);font-size:13px;margin-left:8px}
+#drawer{position:fixed;left:0;top:0;bottom:0;width:300px;background:rgba(10,9,14,.92);backdrop-filter:blur(12px);border-right:1px solid var(--line);transform:translateX(-100%);transition:transform .3s;overflow-y:auto;pointer-events:auto;padding:70px 14px 20px;z-index:5}
+#drawer.open{transform:none}
+.grp{font-family:ui-monospace,monospace;font-size:10px;letter-spacing:.2em;color:var(--gold);text-transform:uppercase;margin:16px 6px 6px}
+.mv{display:block;width:100%;text-align:left;background:none;border:none;color:var(--muted);font-family:inherit;font-size:13.5px;padding:8px 10px;border-radius:8px;cursor:pointer;line-height:1.4}
+.mv:hover{background:rgba(212,169,72,.08);color:var(--ink)}
+.mv.on{background:rgba(212,169,72,.16);color:var(--gold)}
+.mv small{display:block;font-size:11px;color:var(--muted);font-style:italic}
+#menubtn{position:fixed;top:16px;right:16px;z-index:6;pointer-events:auto;background:rgba(23,22,29,.85);border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:9px 14px;font-family:inherit;font-size:13px;cursor:pointer}
+#bottom{margin-top:auto;padding:14px 18px 18px;pointer-events:auto;display:flex;flex-direction:column;gap:10px;background:linear-gradient(transparent,rgba(7,6,10,.85) 40%)}
+#desc{font-size:13px;color:var(--muted);line-height:1.7;max-width:680px;border-left:2px solid var(--gold);padding-left:10px}
+#desc b{color:var(--ink);font-weight:500}
+.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#pb{background:var(--gold);color:#1a1408;border:none;border-radius:10px;padding:10px 24px;font-size:14px;font-weight:600;font-family:inherit;cursor:pointer}
+#pb:active{transform:scale(.97)}
+.bar label{font-size:12px;color:var(--muted)}
+input[type=range]{accent-color:var(--gold);width:120px}
+#title2{font-size:14px;color:var(--gold)}
+#spdv{font-size:12px;font-family:ui-monospace,monospace;color:var(--muted)}
+</style>
+</head>
+<body>
+<div id="scene"></div>
+<div id="ui">
+  <header>
+    <div class="eyebrow">J. S. Bach · BWV 1079</div>
+    <h1>音乐的奉献 <em>Musikalisches Opfer · 全十六段 3D 巡礼</em></h1>
+  </header>
+  <div id="bottom">
+    <p id="desc"></p>
+    <div class="bar">
+      <button id="pb">▶ 播放</button>
+      <span id="title2"></span>
+      <label>速度</label><input type="range" id="spd" min="50" max="140" step="10" value="100"><span id="spdv">100%</span>
+      <label>视角</label><input type="range" id="cam" min="0" max="100" value="40">
+    </div>
+  </div>
+</div>
+<button id="menubtn">☰ 十六段曲目</button>
+<div id="drawer"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/* ---------- 音乐数据:国王主题与程序化对位 ---------- */
+const T=[[60,1],[63,1],[67,1],[68,2],[59,2],[67,.5],[66,.5],[65,.5],[64,.5],[63,.5],[62,.5],[61,.5],[60,1],[59,1],[60,2]];
+const LEN=T.reduce((s,[,d])=>s+d,0);
+const tp=(ns,s)=>ns.map(([p,d])=>[p+s,d]);
+const inv=(ns,ax)=>ns.map(([p,d])=>[2*ax-p,d]);
+const rev=ns=>[...ns].reverse();
+const aug=(ns,f)=>ns.map(([p,d])=>[p,d*f]);
+function mk(ns,off,v){let t=off;return ns.map(([p,d])=>{const n={p,d,t,v};t+=d;return n;});}
+/* 简化对题(counter-subject),用于利切卡尔的陪衬声部 */
+const CS=[[55,.5],[58,.5],[60,1],[62,.5],[63,.5],[62,1],[60,1],[58,1],[55,2],[60,.5],[62,.5],[63,1],[65,1],[63,1],[62,1],[60,2]];
+const CSLEN=CS.reduce((s,[,d])=>s+d,0);
+function ricercar(nv){
+  /* nv 个声部依次进入,主题在主调/属调交替,不演奏主题时奏对题 */
+  const out=[],gap=LEN*0.6;
+  for(let i=0;i<nv;i++){
+    const reg=(i-(nv-1)/2)*7;          /* 声部音区分层 */
+    const shift=(i%2===0?0:7)+Math.round(reg/12)*12;
+    out.push(...mk(tp(T,shift),i*gap,i));
+    /* 主题结束后接一段对题填充 */
+    out.push(...mk(tp(CS,shift),i*gap+LEN,i));
+  }
+  return out;
+}
+const MOVES=[
+ {g:'开篇',id:'ric3',n:'三声部利切卡尔',la:'Ricercar a 3',
+  d:'<b>三声部利切卡尔。</b>据信接近巴赫在国王面前的即兴原貌:三个声部先后携国王主题进入(主调—属调—主调),彼此让路又彼此缠绕,保留了即兴的呼吸感。',
+  f:()=>ricercar(3)},
+ {g:'五首双声部卡农 · Canones diversi',id:'c1',n:'卡农 1 · 逆行(蟹行)',la:'Canon cancrizans',
+  d:'<b>蟹行卡农。</b>一行乐谱,两端各坐一位演奏者:一人正读,一人倒读,同时开始同时结束。注意两条音瀑的形状互为前后翻转。',
+  f:()=>[...mk(T,0,0),...mk(rev(T),0,1)]},
+ {g:'五首双声部卡农 · Canones diversi',id:'c2',n:'卡农 2 · 同度卡农',la:'Canon a 2 violini in unisono',
+  d:'<b>同度卡农。</b>第二声部隔一小节原样模仿第一声部——最朴素的卡农,但要让追逐中的每个纵向瞬间都和谐,毫不简单。',
+  f:()=>[...mk(T,0,0),...mk(T,2,1)]},
+ {g:'五首双声部卡农 · Canones diversi',id:'c3',n:'卡农 3 · 反向卡农',la:'Canon per motum contrarium',
+  d:'<b>反向(倒影)卡农。</b>第二声部是第一声部的镜像:你上行我下行,音程一一对称。看两条瀑布以中轴线互为倒影。',
+  f:()=>[...mk(T,0,0),...mk(inv(T,62),2,1)]},
+ {g:'五首双声部卡农 · Canones diversi',id:'c4',n:'卡农 4 · 增值反向卡农',la:'Canon per augmentationem',
+  d:'<b>增值反向卡农。</b>模仿声部不仅倒影,而且每个音都放慢一倍——巨人以一半的步速走出镜像的路。巴赫题词:愿国王的福祉如音符般增长。',
+  f:()=>[...mk(T,0,0),...mk(T,LEN,0),...mk(aug(inv(T,62),2),0,1)]},
+ {g:'五首双声部卡农 · Canones diversi',id:'c5',n:'卡农 5 · 螺旋升调卡农',la:'Canon per tonos',
+  d:'<b>螺旋卡农。</b>每轮整体升高一个全音,六轮后回到原调高八度——"无限上升的怪圈"。这里完整演示六次转调,听它一路爬回家。巴赫题词:愿国王的荣耀随转调一同上升。',
+  f:()=>{let o=[],off=0;for(let i=0;i<7;i++){o.push(...mk(tp(T,i*2),off,i%3));off+=LEN*.75;}return o;}},
+ {g:'卡农风赋格',id:'fuga',n:'卡农风赋格',la:'Fuga canonica in epidiapente',
+  d:'<b>五度卡农风赋格。</b>两个上声部构成严格的五度卡农,底下还有一条自由低音托底——卡农与赋格的混血。',
+  f:()=>[...mk(T,0,0),...mk(tp(T,7),3,1),...mk(tp(CS,-12),0,2),...mk(tp(CS,-12),CSLEN,2)]},
+ {g:'三重奏鸣曲 · Sonata sopr\u2019il Soggetto Reale',id:'s1',n:'奏鸣曲 I · Largo',la:'Largo',
+  d:'<b>三重奏鸣曲第一乐章。</b>写给吹长笛的国王本人,是全曲最"悦耳"的段落:国王主题被驯化成歌唱性的线条,放慢呼吸。',
+  f:()=>[...mk(aug(T,1.5),0,0),...mk(tp(aug(CS,1.5),-5),0,1),...mk(tp(aug(T,1.5),-12),LEN*.75,2)]},
+ {g:'三重奏鸣曲 · Sonata sopr\u2019il Soggetto Reale',id:'s2',n:'奏鸣曲 II · Allegro',la:'Allegro',
+  d:'<b>第二乐章。</b>快板中主题碎片在长笛与小提琴间抛接,低音稳步行走。注意主题以半速悄悄潜伏在对话之下。',
+  f:()=>[...mk(T,0,0),...mk(tp(T,5),LEN*.5,1),...mk(tp(aug(T,2),-12),0,2)]},
+ {g:'三重奏鸣曲 · Sonata sopr\u2019il Soggetto Reale',id:'s3',n:'奏鸣曲 III · Andante',la:'Andante',
+  d:'<b>第三乐章。</b>温柔的间奏:倒影形态的主题与原型在中音区彼此偎依,叹息式的二度下行贯穿始终。',
+  f:()=>[...mk(aug(T,1.5),0,0),...mk(aug(inv(T,62),1.5),LEN*.4,1)]},
+ {g:'三重奏鸣曲 · Sonata sopr\u2019il Soggetto Reale',id:'s4',n:'奏鸣曲 IV · Allegro',la:'Allegro',
+  d:'<b>第四乐章。</b>吉格舞曲式的终乐章,主题加速狂奔,三个声部轮番追逐收束全奏鸣曲。',
+  f:()=>[...mk(aug(T,.5),0,0),...mk(tp(aug(T,.5),7),LEN*.25,1),...mk(tp(aug(T,.5),-12),LEN*.5,2),...mk(aug(T,.5),LEN*.75,0)]},
+ {g:'其余卡农',id:'c6',n:'二声部谜题卡农',la:'Canon a 2 (Quaerendo invenietis)',
+  d:'<b>谜题卡农。</b>巴赫只写一行旋律加一句"寻找,你们就会发现"。解法之一:倒影并延迟进入。',
+  f:()=>[...mk(T,0,0),...mk(inv(T,60),1.5,1)]},
+ {g:'其余卡农',id:'c7',n:'四声部卡农',la:'Canon a 4',
+  d:'<b>四声部卡农。</b>同一旋律在四个声部依次进入,层层堆叠——人数最多的纯卡农,瀑布变成了四重阶梯。',
+  f:()=>[0,1,2,3].flatMap(i=>mk(tp(T,(i%2)*7-(i>1?12:0)),i*LEN*.5,i%3))},
+ {g:'终章',id:'ric6',n:'六声部利切卡尔',la:'Ricercar a 6',
+  d:'<b>六声部利切卡尔——全作之冠。</b>六条声部先后携国王主题进入,音区从低到高铺满整个键盘。看六层瀑布如何交叠而不相撞:每个纵向瞬间都是合法和声。国王当年要求六声部即兴,巴赫回家后以书面完成了这个"不可能任务"。',
+  f:()=>ricercar(6)},
+];
+/* ---------- 抽屉菜单 ---------- */
+const drawer=document.getElementById('drawer');
+let lastG='';
+MOVES.forEach((m,i)=>{
+  if(m.g!==lastG){const g=document.createElement('div');g.className='grp';g.textContent=m.g;drawer.appendChild(g);lastG=m.g;}
+  const b=document.createElement('button');b.className='mv'+(i===0?' on':'');
+  b.innerHTML=m.n+'<small>'+m.la+'</small>';
+  b.onclick=()=>{select(i);drawer.classList.remove('open');};
+  drawer.appendChild(b);
+});
+document.getElementById('menubtn').onclick=()=>drawer.classList.toggle('open');
+
+/* ---------- Three.js 场景 ---------- */
+const W=innerWidth,H=innerHeight;
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(W,H);renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+document.getElementById('scene').appendChild(renderer.domElement);
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x07060a);
+scene.fog=new THREE.Fog(0x07060a,60,160);
+const camera=new THREE.PerspectiveCamera(55,W/H,0.1,300);
+
+const amb=new THREE.AmbientLight(0x886644,.5);scene.add(amb);
+const key=new THREE.DirectionalLight(0xffeecc,.9);key.position.set(10,30,20);scene.add(key);
+const gold=new THREE.PointLight(0xd4a948,1.2,60);gold.position.set(0,8,2);scene.add(gold);
+
+/* 键盘 */
+const LO=43,HI=84;
+const isBlack=p=>[1,3,6,8,10].includes(p%12);
+const whites=[];for(let p=LO;p<=HI;p++)if(!isBlack(p))whites.push(p);
+const WW=1.0,KEYZ=0;
+const keyMeshes={};
+const whiteGeo=new THREE.BoxGeometry(WW*.92,.6,4.6);
+const blackGeo=new THREE.BoxGeometry(WW*.6,.7,2.9);
+function keyXpos(p){
+  if(!isBlack(p))return (whites.indexOf(p)-whites.length/2)*WW;
+  return (whites.indexOf(p-1)-whites.length/2)*WW+WW*.55;
+}
+whites.forEach(p=>{
+  const m=new THREE.Mesh(whiteGeo,new THREE.MeshStandardMaterial({color:0xe9e2d2,roughness:.4}));
+  m.position.set(keyXpos(p),0,KEYZ);scene.add(m);keyMeshes[p]=m;
+});
+for(let p=LO;p<=HI;p++){if(!isBlack(p))continue;
+  const m=new THREE.Mesh(blackGeo,new THREE.MeshStandardMaterial({color:0x16151c,roughness:.35}));
+  m.position.set(keyXpos(p),.25,KEYZ-0.8);scene.add(m);keyMeshes[p]=m;
+}
+/* 击打线 */
+const hitGeo=new THREE.BoxGeometry(whites.length*WW+2,.06,.12);
+const hitMat=new THREE.MeshBasicMaterial({color:0xd4a948});
+const hitLine=new THREE.Mesh(hitGeo,hitMat);hitLine.position.set(0,.45,KEYZ-2.4);scene.add(hitLine);
+/* 地面反射感 */
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(400,400),new THREE.MeshStandardMaterial({color:0x0b0a10,roughness:.9}));
+floor.rotation.x=-Math.PI/2;floor.position.y=-.4;scene.add(floor);
+
+const VCOL=[0x5b9fe3,0xe3784a,0x3fbf94,0xc9a0e8,0xe8c95b,0xe87b9d];
+const SPEED_Z=4.2;          /* 每拍移动距离 */
+let noteMeshes=[],cur=-3,playing=false,audio=null,startAC=0,speed=1,raf=null,sel=0;
+const beat=.42;
+
+function clearNotes(){noteMeshes.forEach(o=>{scene.remove(o.mesh);o.mesh.geometry.dispose();o.mesh.material.dispose();});noteMeshes=[];}
+function loadMove(i){
+  clearNotes();
+  const notes=MOVES[i].f();
+  notes.forEach(n=>{
+    const len=n.d*SPEED_Z*.92;
+    const g=new THREE.BoxGeometry(WW*.8,.5,len);
+    const mat=new THREE.MeshStandardMaterial({color:VCOL[n.v%6],roughness:.3,emissive:VCOL[n.v%6],emissiveIntensity:.15});
+    const mesh=new THREE.Mesh(g,mat);
+    mesh.position.x=keyXpos(n.p);
+    scene.add(mesh);
+    noteMeshes.push({mesh,n,len});
+  });
+  return notes;
+}
+let notes=loadMove(0);
+const dur=()=>Math.max(...notes.map(o=>o.t+o.d),...noteMeshes.map(o=>o.n.t+o.n.d));
+
+function updateScene(c){
+  const lit={};
+  noteMeshes.forEach(o=>{
+    const z=KEYZ-2.4-(o.n.t-c)*SPEED_Z-o.len/2;
+    o.mesh.position.z=z;
+    o.mesh.position.y=1.2;
+    const hitting=c>=o.n.t&&c<o.n.t+o.n.d;
+    o.mesh.material.emissiveIntensity=hitting?.9:.15;
+    o.mesh.visible=z<KEYZ+80&&z>KEYZ-180;
+    if(hitting)lit[o.n.p]=VCOL[o.n.v%6];
+  });
+  for(const p in keyMeshes){
+    const m=keyMeshes[p];
+    if(lit[p]){m.material.emissive=new THREE.Color(lit[p]);m.material.emissiveIntensity=.8;m.position.y=(isBlack(+p)?.25:0)-.12;}
+    else{m.material.emissiveIntensity=0;m.position.y=isBlack(+p)?.25:0;}
+  }
+  hitMat.color.setHex(Object.keys(lit).length?0xffe9a8:0xd4a948);
+}
+function camUpdate(){
+  const t=document.getElementById('cam').value/100;
+  camera.position.set(0,5+t*22,10+t*16);
+  camera.lookAt(0,1.5,-14+t*6);
+}
+camUpdate();
+document.getElementById('cam').addEventListener('input',camUpdate);
+
+/* ---------- 音频 ---------- */
+const f=p=>440*Math.pow(2,(p-69)/12);
+function tone(p,when,len,v){
+  const o=audio.createOscillator(),o2=audio.createOscillator(),g=audio.createGain(),g2=audio.createGain();
+  o.type='triangle';o.frequency.value=f(p);
+  o2.type='sine';o2.frequency.value=f(p)*2;g2.gain.value=.2;
+  const vol=.13/Math.sqrt(1+v*.3);
+  g.gain.setValueAtTime(0,when);
+  g.gain.linearRampToValueAtTime(vol,when+.015);
+  g.gain.exponentialRampToValueAtTime(.001,when+Math.max(len*.95,.1));
+  o.connect(g);o2.connect(g2);g2.connect(g);g.connect(audio.destination);
+  o.start(when);o.stop(when+len);o2.start(when);o2.stop(when+len);
+}
+function stop(){
+  playing=false;
+  if(audio){audio.close().catch(()=>{});audio=null;}
+  document.getElementById('pb').textContent='▶ 播放';
+}
+async function play(){
+  if(playing){stop();return;}
+  audio=new(window.AudioContext||window.webkitAudioContext)();
+  await audio.resume();
+  playing=true;
+  document.getElementById('pb').textContent='■ 停止';
+  const b=beat/speed,lead=3;
+  startAC=audio.currentTime+.05;
+  noteMeshes.forEach(o=>tone(o.n.p,startAC+(o.n.t+lead)*b,Math.max(o.n.d*b,.12),o.n.v));
+  window._lead=lead;window._b=b;
+}
+document.getElementById('pb').onclick=play;
+document.getElementById('spd').addEventListener('input',e=>{
+  speed=e.target.value/100;
+  document.getElementById('spdv').textContent=e.target.value+'%';
+});
+function select(i){
+  stop();sel=i;
+  document.querySelectorAll('.mv').forEach((b,j)=>b.classList.toggle('on',j===i));
+  notes=loadMove(i);cur=-3;
+  document.getElementById('desc').innerHTML=MOVES[i].d;
+  document.getElementById('title2').textContent=MOVES[i].n;
+  updateScene(-3);
+}
+select(0);
+
+/* ---------- 主循环 ---------- */
+function loop(){
+  requestAnimationFrame(loop);
+  if(playing&&audio){
+    cur=(audio.currentTime-startAC)/window._b-window._lead;
+    if(cur>dur()+2)stop();
+  }
+  updateScene(cur);
+  renderer.render(scene,camera);
+}
+loop();
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
